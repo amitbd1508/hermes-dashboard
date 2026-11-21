@@ -1,0 +1,25 @@
+# ARM64-compatible Python FastAPI Backend Dockerfile for Raspberry Pi 16GB
+FROM python:3.12-slim-bookworm
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt
+
+COPY backend ./backend
+RUN mkdir -p /app/data/hermes_logs /app/data/hermes_sessions
+
+ENV PYTHONUNBUFFERED=1
+ENV SQLITE_DB_PATH=/app/data/hermes_control_center.db
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -f http://localhost:8000/api/health || exit 1
+
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

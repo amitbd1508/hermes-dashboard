@@ -1,0 +1,6 @@
+{
+  "name": "Hermes Control Center",
+  "description": "Open-source, self-hosted AI Agent Observability Platform for Hermes Agent, Ollama, local LLM inference, token accounting, tool telemetry, OpenTelemetry traces, and Raspberry Pi + Mac M1 infrastructure monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

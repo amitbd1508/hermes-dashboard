@@ -1,0 +1,52 @@
+services:
+  hermes-control-center:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: hermes-control-center
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST=0.0.0.0
+      - SQLITE_DB_PATH=/app/data/hermes_control_center.db
+      - RASPBERRY_PI_HOST=192.168.4.80
+      - MAC_M1_HOST=192.168.4.46
+      - OLLAMA_BASE_URL=http://192.168.4.46:11434
+      - MAC_EXPORTER_URL=http://192.168.4.46:9101/metrics
+      - HERMES_GATEWAY_URL=http://192.168.4.80:8080
+      - OTLP_ENDPOINT=http://192.168.4.80:4318
+      - JAEGER_ENDPOINT=http://192.168.4.80:16686
+      - PROMETHEUS_ENDPOINT=http://192.168.4.80:9090
+      - DATA_RETENTION_DAYS=30
+    volumes:
+      - ./data:/app/data
+      - /var/log/hermes:/app/data/hermes_logs:ro
+      - /sys/class/thermal:/sys/class/thermal:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  hermes-fastapi-collector:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: hermes-fastapi-collector
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - SQLITE_DB_PATH=/app/data/hermes_control_center.db
+      - RASPBERRY_PI_HOST=192.168.4.80
+      - OLLAMA_BASE_URL=http://192.168.4.46:11434
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
