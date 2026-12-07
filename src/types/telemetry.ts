@@ -10,6 +10,7 @@ export type NavTab =
   | 'ollama-monitor'
   | 'system-monitoring'
   | 'distributed-tracing'
+  | 'projects'
   | 'configuration';
 
 export type TimeRangeKey = '15m' | '1h' | '24h' | '7d' | '30d' | 'custom';

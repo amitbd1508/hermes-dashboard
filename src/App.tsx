@@ -10,6 +10,7 @@ import {
   Server,
   Settings,
   Wrench,
+  FolderKanban,
   Menu,
   X,
 } from 'lucide-react';
@@ -21,9 +22,11 @@ import { TokenAnalyticsView } from './components/TokenAnalyticsView';
 import { ToolMonitoringView } from './components/ToolMonitoringView';
 import { SessionExplorerView } from './components/SessionExplorerView';
 import { OllamaMonitoringView, SystemMonitoringView } from './components/OllamaSystemView';
+import { ProjectsView } from './components/ProjectsView';
 import { DistributedTracingView, ConfigurationView } from './components/TracingConfigView';
 
 const NAV_ITEMS: { key: NavTab; label: string; section: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: 'projects', label: 'Projects', section: 'Projects', icon: FolderKanban },
   { key: 'overview', label: 'Overview', section: 'Core Telemetry', icon: LayoutDashboard },
   { key: 'live-activity', label: 'Live Activity', section: 'Core Telemetry', icon: Radio },
   { key: 'llm-monitoring', label: 'LLM Analytics', section: 'Inference & Tokens', icon: Cpu },
@@ -37,7 +40,7 @@ const NAV_ITEMS: { key: NavTab; label: string; section: string; icon: React.Comp
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavTab>('projects');
   const [contextId, setContextId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
 
@@ -167,7 +170,7 @@ export default function App() {
             if (parsed.type === 'agent_event' && parsed.data) {
               setEvents((prev) => [parsed.data, ...prev.filter((e) => e.event_id !== parsed.data.event_id)]);
               setRefreshTrigger((n) => n + 1);
-            } else if (parsed.type === 'otlp_traces_ingested') {
+            } else if (parsed.type === 'otlp_traces_ingested' || parsed.type === 'projects_updated') {
               setRefreshTrigger((n) => n + 1);
             }
           } catch {
@@ -413,6 +416,10 @@ export default function App() {
               onNavigate={handleNavigate}
               onOpenIngestModal={() => setIngestModalOpen(true)}
             />
+          )}
+
+          {activeTab === 'projects' && (
+            <ProjectsView authToken={authToken} refreshTrigger={refreshTrigger} />
           )}
 
           {activeTab === 'live-activity' && (

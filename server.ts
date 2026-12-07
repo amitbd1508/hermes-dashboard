@@ -240,6 +240,69 @@ function runMigrations() {
 
 runMigrations();
 
+// ---- Projects & decisions board (migration 2) ----
+db.exec(`
+  CREATE TABLE IF NOT EXISTS projects (
+    project_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'idle',
+    next_step TEXT NOT NULL DEFAULT '',
+    repo_url TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS decisions (
+    decision_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'decision',
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    resolution_note TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE CASCADE
+  );
+`);
+if (!db.prepare('SELECT 1 FROM schema_migrations WHERE version = 2').get()) {
+  const now = new Date().toISOString();
+  const seedProject = db.prepare(
+    'INSERT OR IGNORE INTO projects (project_id, name, summary, status, next_step, repo_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  const seeds: [string, string, string, string, string, string | null][] = [
+    ['fleetpulse', 'FleetPulse', 'Robot fleet telemetry; first product for the business.', 'needs_approval', 'Pick the first attention-getting feature', null],
+    ['carvision', 'CarVision', 'Raspberry Pi car detection and number plate reading.', 'idle', 'Define next milestone', null],
+    ['local-ai-agent', 'Local AI Agent', 'Fully local coding agent on the Pi and M1 MacBook.', 'idle', 'Choose efficient local models', null],
+    ['portfolio', 'Portfolio Website', 'Personal site, dynamic with visitor analytics.', 'working', 'Keep building', 'https://github.com/amitbd1508/portfolio-website'],
+    ['hermes-dashboard', 'Hermes Control Center', 'This dashboard.', 'working', 'Projects board', 'https://github.com/amitbd1508/hermes-dashboard'],
+    ['career-ops', 'Career Ops', 'Job search tooling.', 'working', 'Keep running', 'https://github.com/amitbd1508/career-ops'],
+  ];
+  for (const r of seeds) seedProject.run(...r, now);
+  db.prepare(
+    "INSERT INTO decisions (decision_id, project_id, kind, title, detail, status, created_at) VALUES (?, 'fleetpulse', ?, ?, ?, 'pending', ?)"
+  ).run(
+    'seed-fleetpulse-1',
+    'decision',
+    'First FleetPulse feature',
+    'A plain status screen was not innovative enough. Decide whether to lead with simulation integration.',
+    now
+  );
+  db.prepare(
+    "INSERT INTO decisions (decision_id, project_id, kind, title, detail, status, created_at) VALUES (?, 'fleetpulse', ?, ?, ?, 'pending', ?)"
+  ).run(
+    'seed-fleetpulse-2',
+    'approval',
+    'Fidelity approval before entering the market',
+    'Get the outside-employment answers before any launch step.',
+    now
+  );
+  db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+    2,
+    '002_projects_and_decisions',
+    now
+  );
+}
+
 // ============================================================================
 // 2. Default Configuration & Local Log Bootstrap
 // ============================================================================
@@ -2495,6 +2558,122 @@ app.get('/api/sessions', verifyAuthMiddleware, (req, res) => {
   });
 
   res.json({ sessions: enriched });
+});
+
+const PROJECT_STATUSES = ['working', 'idle', 'blocked', 'needs_approval', 'done'];
+
+app.get('/api/projects', verifyAuthMiddleware, (_req, res) => {
+  const projects = db.prepare('SELECT * FROM projects ORDER BY updated_at DESC').all() as any[];
+  const decisions = db
+    .prepare("SELECT * FROM decisions ORDER BY (status = 'pending') DESC, created_at DESC")
+    .all() as any[];
+  const pending = decisions.filter((d) => d.status === 'pending');
+  res.json({
+    projects: projects.map((p) => ({
+      ...p,
+      pending_decisions: pending.filter((d) => d.project_id === p.project_id).length,
+    })),
+    decisions,
+    counts: {
+      total: projects.length,
+      working: projects.filter((p) => p.status === 'working').length,
+      blocked: projects.filter((p) => p.status === 'blocked').length,
+      pending_decisions: pending.length,
+    },
+  });
+});
+
+app.post('/api/projects', verifyAuthMiddleware, (req, res) => {
+  const { project_id, name, summary, status, next_step, repo_url } = req.body || {};
+  if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' });
+  if (status !== undefined && !PROJECT_STATUSES.includes(status)) {
+    return res.status(400).json({ error: `status must be one of ${PROJECT_STATUSES.join(', ')}` });
+  }
+  const id =
+    typeof project_id === 'string' && project_id.trim()
+      ? project_id.trim()
+      : name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const existing = db.prepare('SELECT * FROM projects WHERE project_id = ?').get(id) as any;
+  const now = new Date().toISOString();
+  if (existing) {
+    db.prepare(
+      'UPDATE projects SET name = ?, summary = ?, status = ?, next_step = ?, repo_url = ?, updated_at = ? WHERE project_id = ?'
+    ).run(
+      name.trim(),
+      summary ?? existing.summary,
+      status ?? existing.status,
+      next_step ?? existing.next_step,
+      repo_url ?? existing.repo_url,
+      now,
+      id
+    );
+  } else {
+    db.prepare(
+      'INSERT INTO projects (project_id, name, summary, status, next_step, repo_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, name.trim(), summary ?? '', status ?? 'idle', next_step ?? '', repo_url ?? null, now);
+  }
+  broadcastWs('projects_updated', { project_id: id });
+  res.json(db.prepare('SELECT * FROM projects WHERE project_id = ?').get(id));
+});
+
+app.patch('/api/projects/:projectId', verifyAuthMiddleware, (req, res) => {
+  const row = db.prepare('SELECT * FROM projects WHERE project_id = ?').get(req.params.projectId) as any;
+  if (!row) return res.status(404).json({ error: 'project not found' });
+  const { status, next_step, summary } = req.body || {};
+  if (status !== undefined && !PROJECT_STATUSES.includes(status)) {
+    return res.status(400).json({ error: `status must be one of ${PROJECT_STATUSES.join(', ')}` });
+  }
+  db.prepare('UPDATE projects SET status = ?, next_step = ?, summary = ?, updated_at = ? WHERE project_id = ?').run(
+    status ?? row.status,
+    next_step ?? row.next_step,
+    summary ?? row.summary,
+    new Date().toISOString(),
+    row.project_id
+  );
+  broadcastWs('projects_updated', { project_id: row.project_id });
+  res.json(db.prepare('SELECT * FROM projects WHERE project_id = ?').get(row.project_id));
+});
+
+app.post('/api/decisions', verifyAuthMiddleware, (req, res) => {
+  const { project_id, kind, title, detail } = req.body || {};
+  if (typeof title !== 'string' || !title.trim()) return res.status(400).json({ error: 'title is required' });
+  const project = db.prepare('SELECT project_id FROM projects WHERE project_id = ?').get(project_id) as any;
+  if (!project) return res.status(400).json({ error: 'unknown project_id' });
+  const id = `dec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO decisions (decision_id, project_id, kind, title, detail, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)"
+  ).run(id, project_id, kind === 'approval' ? 'approval' : 'decision', title.trim(), detail ?? '', now);
+  db.prepare("UPDATE projects SET status = 'needs_approval', updated_at = ? WHERE project_id = ?").run(now, project_id);
+  broadcastWs('projects_updated', { project_id });
+  res.json(db.prepare('SELECT * FROM decisions WHERE decision_id = ?').get(id));
+});
+
+app.post('/api/decisions/:decisionId/resolve', verifyAuthMiddleware, (req, res) => {
+  const row = db.prepare('SELECT * FROM decisions WHERE decision_id = ?').get(req.params.decisionId) as any;
+  if (!row) return res.status(404).json({ error: 'decision not found' });
+  const { outcome, note } = req.body || {};
+  if (outcome !== 'approved' && outcome !== 'rejected') {
+    return res.status(400).json({ error: "outcome must be 'approved' or 'rejected'" });
+  }
+  const now = new Date().toISOString();
+  db.prepare('UPDATE decisions SET status = ?, resolution_note = ?, resolved_at = ? WHERE decision_id = ?').run(
+    outcome,
+    typeof note === 'string' ? note : null,
+    now,
+    row.decision_id
+  );
+  const left = db
+    .prepare("SELECT COUNT(*) AS c FROM decisions WHERE project_id = ? AND status = 'pending'")
+    .get(row.project_id) as { c: number };
+  if (left.c === 0) {
+    db.prepare("UPDATE projects SET status = 'working', updated_at = ? WHERE project_id = ? AND status = 'needs_approval'").run(
+      now,
+      row.project_id
+    );
+  }
+  broadcastWs('projects_updated', { project_id: row.project_id });
+  res.json(db.prepare('SELECT * FROM decisions WHERE decision_id = ?').get(row.decision_id));
 });
 
 app.get('/api/sessions/:sessionId', verifyAuthMiddleware, (req, res) => {
